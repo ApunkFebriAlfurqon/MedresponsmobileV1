@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
   ActivityIndicator,
   Alert,
   Image,
@@ -10,11 +11,13 @@ import {
   ScrollView,
   StatusBar,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   Vibration,
   View,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
@@ -71,6 +74,21 @@ const TABS = [
 ];
 
 const GEOFENCE_RADIUS_METERS = 250;
+const AppContext = createContext(null);
+const APP_PREFERENCES_KEY = 'medrespons-app-preferences';
+
+async function readStoredValue(key) {
+  return AsyncStorage.getItem(key);
+}
+
+async function writeStoredValue(key, value) {
+  await AsyncStorage.setItem(key, value);
+}
+
+function profileNameStorageKey(userId) {
+  return `medrespons-profile-name-${userId}`;
+}
+
 const NOTIFICATION_SCREEN_ALIASES = {
   home: 'home',
   beranda: 'home',
@@ -228,13 +246,14 @@ function AuthField({ label, accessibilityLabel, ...inputProps }) {
   );
 }
 
-function HomeScreen({ onRequest, onHistory, onFacilities, onRefresh, history, historyLoading, historyError, userName, latestNotification }) {
+function HomeScreen({ onRequest, onHistory, onFacilities, onRefresh, history, historyLoading, historyError, latestNotification }) {
+  const { displayName } = useContext(AppContext);
   return (
     <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
       <View style={styles.homeHeader}>
         <View>
           <Text style={styles.eyebrow}>SELAMAT PAGI 👋</Text>
-          <Text style={styles.greeting}>{userName}</Text>
+          <Text style={styles.greeting}>{displayName}</Text>
         </View>
         <Pressable style={styles.notificationButton} onPress={() => Alert.alert(latestNotification?.title || 'Notifikasi', latestNotification?.body || 'Belum ada notifikasi baru.')}>
           <Text style={styles.notificationIcon}>♧</Text>
@@ -651,7 +670,7 @@ function PlansScreen() {
   );
 }
 
-function AccelerometerScreen({ onBack }) {
+function AccelerometerScreen({ onBack, appIsActive }) {
   const [measurement, setMeasurement] = useState(null);
   const [samples, setSamples] = useState([]);
   const [motionMagnitude, setMotionMagnitude] = useState(0);
@@ -673,7 +692,7 @@ function AccelerometerScreen({ onBack }) {
     };
   }, []);
 
-  const stopSensor = () => {
+  const stopSensor = useCallback(() => {
     subscriptionRef.current?.remove();
     subscriptionRef.current = null;
     movingRef.current = false;
@@ -681,7 +700,11 @@ function AccelerometerScreen({ onBack }) {
     Vibration.cancel();
     setIsRunning(false);
     setSensorStatus('Sensor dihentikan.');
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!appIsActive && isRunning) stopSensor();
+  }, [appIsActive, isRunning, stopSensor]);
 
   const startSensor = async () => {
     try {
@@ -1010,7 +1033,29 @@ function TodoScreen({ onBack }) {
   );
 }
 
-function ProfileScreen({ user, onLogout, onOpenAccelerometer, onOpenCamera, onOpenTodos, onTestPushNotification, pushNotificationLoading }) {
+function ProfileScreen({ user, onLogout, onOpenAccelerometer, onOpenCamera, onOpenTodos, onOpenSettings, onTestPushNotification, pushNotificationLoading }) {
+  const { displayName, updateDisplayName } = useContext(AppContext);
+  const [nameDraft, setNameDraft] = useState(displayName);
+  const [savingName, setSavingName] = useState(false);
+  useEffect(() => setNameDraft(displayName), [displayName]);
+
+  const saveName = async () => {
+    const nextName = nameDraft.trim();
+    if (!nextName) {
+      Alert.alert('Nama belum diisi', 'Masukkan nama yang ingin ditampilkan.');
+      return;
+    }
+    setSavingName(true);
+    try {
+      await updateDisplayName(nextName);
+      Alert.alert('Profil diperbarui', 'Nama yang sama kini digunakan di Beranda dan Pengaturan.');
+    } catch {
+      Alert.alert('Gagal menyimpan', 'Nama diperbarui untuk sesi ini, tetapi tidak dapat disimpan ke perangkat.');
+    } finally {
+      setSavingName(false);
+    }
+  };
+
   const menu = [
     { icon: '♙', label: 'Informasi pribadi' },
     { icon: '⌖', label: 'Alamat tersimpan' },
@@ -1020,15 +1065,48 @@ function ProfileScreen({ user, onLogout, onOpenAccelerometer, onOpenCamera, onOp
     { icon: '▣', label: 'Kamera dokumentasi', onPress: onOpenCamera },
     { icon: '✓', label: 'Todo List Async', onPress: onOpenTodos },
     { icon: '♧', label: 'Uji notifikasi push', onPress: onTestPushNotification },
-    { icon: '⚙', label: 'Pengaturan aplikasi' },
+    { icon: '⚙', label: 'Pengaturan aplikasi', onPress: onOpenSettings },
   ];
   return (
     <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
       <View style={styles.pageHeader}><View><Text style={styles.eyebrow}>AKUN ANDA</Text><Text style={styles.pageTitle}>Profil</Text></View></View>
-      <View style={styles.profileCard}><View style={styles.avatar}><Text style={styles.avatarText}>{user.fullName.slice(0, 1).toUpperCase()}</Text></View><Text style={styles.profileName}>{user.fullName}</Text><Text style={styles.profileEmail}>{user.email}</Text><Pressable onPress={() => Alert.alert('Profil', 'Akun MedRespons Anda sudah terhubung.')}><Text style={styles.editProfile}>Akun terverifikasi  ✓</Text></Pressable></View>
+      <View style={styles.profileCard}><View style={styles.avatar}><Text style={styles.avatarText}>{displayName.slice(0, 1).toUpperCase()}</Text></View><TextInput accessibilityLabel="Nama profil" value={nameDraft} onChangeText={setNameDraft} style={styles.profileNameInput} maxLength={80} returnKeyType="done" onSubmitEditing={saveName} /><Pressable accessibilityRole="button" onPress={saveName} disabled={savingName} style={styles.profileSaveButton}><Text style={styles.profileSaveButtonText}>{savingName ? 'Menyimpan…' : 'Simpan nama'}</Text></Pressable><Text style={styles.profileEmail}>{user.email}</Text><Text style={styles.editProfile}>Akun terverifikasi  ✓</Text></View>
       <View style={styles.menuCard}>{menu.map(({ icon, label, onPress }) => <Pressable key={label} disabled={label === 'Uji notifikasi push' && pushNotificationLoading} style={styles.menuItem} onPress={onPress || (() => Alert.alert(label, 'Fitur ini akan tersedia pada pembaruan berikutnya.'))}><Text style={styles.menuIcon}>{icon}</Text><Text style={styles.menuLabel}>{label === 'Uji notifikasi push' && pushNotificationLoading ? 'Mengirim notifikasi…' : label}</Text><Text style={styles.menuChevron}>›</Text></Pressable>)}</View>
       <Pressable style={styles.logoutButton} onPress={onLogout}><Text style={styles.logoutText}>Keluar dari akun</Text></Pressable>
       <Text style={styles.versionText}>MedRespons · Versi 1.0.0</Text>
+    </ScrollView>
+  );
+}
+
+function SettingsScreen({ onBack }) {
+  const { displayName, autoRefreshEnabled, setAutoRefreshEnabled } = useContext(AppContext);
+  return (
+    <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <View style={styles.pageHeader}>
+        <Pressable onPress={onBack} style={styles.backButton}><Text style={styles.backText}>‹</Text></Pressable>
+        <View><Text style={styles.eyebrow}>PREFERENSI APLIKASI</Text><Text style={styles.pageTitle}>Pengaturan</Text></View>
+      </View>
+      <Text style={styles.pageDescription}>Pengaturan tersimpan di perangkat dan digunakan bersama oleh halaman aplikasi.</Text>
+      <View style={styles.settingsCard}>
+        <Text style={styles.settingsLabel}>Nama pengguna</Text>
+        <Text style={styles.settingsValue}>{displayName}</Text>
+        <Text style={styles.settingsHint}>Ubah nama ini dari halaman Profil.</Text>
+      </View>
+      <View style={styles.settingsCard}>
+        <View style={styles.settingsToggleRow}>
+          <View style={styles.settingsToggleCopy}>
+            <Text style={styles.settingsLabel}>Penyegaran aktivitas otomatis</Text>
+            <Text style={styles.settingsHint}>Perbarui aktivitas setiap 5 detik saat aplikasi terbuka.</Text>
+          </View>
+          <Switch
+            accessibilityLabel="Penyegaran aktivitas otomatis"
+            value={autoRefreshEnabled}
+            onValueChange={setAutoRefreshEnabled}
+            trackColor={{ false: '#D5DCE6', true: '#8BD4C7' }}
+            thumbColor={autoRefreshEnabled ? COLORS.teal : '#F4F7FB'}
+          />
+        </View>
+      </View>
     </ScrollView>
   );
 }
@@ -1040,8 +1118,16 @@ export default function App() {
   const [showAccelerometer, setShowAccelerometer] = useState(false);
   const [showCamera, setShowCamera] = useState(false);
   const [showTodos, setShowTodos] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [authUser, setAuthUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
+  const [displayName, setDisplayName] = useState('');
+  const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(true);
+  const [preferencesReady, setPreferencesReady] = useState(false);
+  const [appIsActive, setAppIsActive] = useState(() => (
+    AppState.currentState == null ? true : AppState.currentState === 'active'
+  ));
+  const appStateRef = useRef(AppState.currentState || 'active');
   const [authMode, setAuthMode] = useState('login');
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
@@ -1063,8 +1149,64 @@ export default function App() {
     if (showAccelerometer) return 'accelerometer';
     if (showCamera) return 'camera';
     if (showTodos) return 'todos';
+    if (showSettings) return 'settings';
     return activeTab;
-  }, [activeTab, showAccelerometer, showCamera, showFacilities, showRequest, showTodos]);
+  }, [activeTab, showAccelerometer, showCamera, showFacilities, showRequest, showSettings, showTodos]);
+
+  const updateDisplayName = useCallback(async (nextName) => {
+    const normalizedName = nextName.trim();
+    setDisplayName(normalizedName);
+    if (authUser?.id !== undefined && authUser?.id !== null) {
+      await writeStoredValue(profileNameStorageKey(authUser.id), normalizedName);
+    }
+  }, [authUser?.id]);
+
+  const appContextValue = useMemo(() => ({
+    displayName: displayName || authUser?.fullName || '',
+    updateDisplayName,
+    autoRefreshEnabled,
+    setAutoRefreshEnabled,
+  }), [authUser?.fullName, autoRefreshEnabled, displayName, updateDisplayName]);
+
+  useEffect(() => {
+    let mounted = true;
+    const restorePreferences = async () => {
+      try {
+        const storedPreferences = await readStoredValue(APP_PREFERENCES_KEY);
+        if (!mounted || !storedPreferences) return;
+        const parsedPreferences = JSON.parse(storedPreferences);
+        if (typeof parsedPreferences.autoRefreshEnabled === 'boolean') {
+          setAutoRefreshEnabled(parsedPreferences.autoRefreshEnabled);
+        }
+      } catch {
+        // Keep safe defaults when preference storage is unavailable or invalid.
+      } finally {
+        if (mounted) setPreferencesReady(true);
+      }
+    };
+    restorePreferences();
+    return () => { mounted = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!preferencesReady) return;
+    writeStoredValue(APP_PREFERENCES_KEY, JSON.stringify({ autoRefreshEnabled })).catch(() => {});
+  }, [autoRefreshEnabled, preferencesReady]);
+
+  useEffect(() => {
+    if (!authReady || !authUser) {
+      if (authReady) setDisplayName('');
+      return undefined;
+    }
+    let mounted = true;
+    setDisplayName(authUser.fullName || '');
+    readStoredValue(profileNameStorageKey(authUser.id))
+      .then((storedName) => {
+        if (mounted && typeof storedName === 'string' && storedName.trim()) setDisplayName(storedName.trim());
+      })
+      .catch(() => {});
+    return () => { mounted = false; };
+  }, [authReady, authUser?.id]);
 
   useEffect(() => {
     let mounted = true;
@@ -1151,6 +1293,17 @@ export default function App() {
     }
   }, []);
 
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      const wasActive = appStateRef.current === 'active';
+      appStateRef.current = nextState;
+      const isActive = nextState === 'active';
+      setAppIsActive(isActive);
+      if (isActive && !wasActive && authReady && authUser && autoRefreshEnabled) loadHistory();
+    });
+    return () => subscription.remove();
+  }, [authReady, authUser, autoRefreshEnabled, loadHistory]);
+
   const loadFacilities = useCallback(async (search = '') => {
     setFacilitiesLoading(true);
     setFacilitiesError('');
@@ -1175,6 +1328,7 @@ export default function App() {
     setShowAccelerometer(false);
     setShowCamera(false);
     setShowTodos(false);
+    setShowSettings(false);
     if (screen === 'request') {
       setShowRequest(true);
     } else if (screen === 'facilities') {
@@ -1224,10 +1378,10 @@ export default function App() {
   }, [authReady, authUser?.id]);
 
   useEffect(() => {
-    if (!authReady || !authUser || !['home', 'history'].includes(currentScreen)) return undefined;
+    if (!authReady || !authUser || !appIsActive || !autoRefreshEnabled || !['home', 'history'].includes(currentScreen)) return undefined;
     const refreshTimer = setInterval(loadHistory, 5000);
     return () => clearInterval(refreshTimer);
-  }, [authReady, authUser, currentScreen, loadHistory]);
+  }, [appIsActive, authReady, authUser, autoRefreshEnabled, currentScreen, loadHistory]);
 
   const submitAuth = async (credentials) => {
     setAuthLoading(true);
@@ -1263,6 +1417,9 @@ export default function App() {
         await Promise.all([
           SecureStore.deleteItemAsync('medrespons-auth-token'),
           SecureStore.deleteItemAsync('medrespons-auth-user'),
+          authUser?.id !== undefined && authUser?.id !== null
+            ? AsyncStorage.removeItem(profileNameStorageKey(authUser.id))
+            : Promise.resolve(),
         ]);
       } catch {
         // Local UI still logs out if secure storage is unavailable.
@@ -1314,19 +1471,21 @@ export default function App() {
   const renderScreen = () => {
     if (currentScreen === 'request') return <RequestScreen onBack={() => setShowRequest(false)} onSubmit={sendRequest} isSubmitting={isSubmitting} submitError={requestError} />;
     if (currentScreen === 'facilities') return <FacilitiesScreen onBack={() => setShowFacilities(false)} facilities={facilities} loading={facilitiesLoading} error={facilitiesError} onRetry={loadFacilities} onSearch={loadFacilities} />;
-    if (currentScreen === 'accelerometer') return <AccelerometerScreen onBack={() => setShowAccelerometer(false)} />;
+    if (currentScreen === 'accelerometer') return <AccelerometerScreen onBack={() => setShowAccelerometer(false)} appIsActive={appIsActive} />;
     if (currentScreen === 'camera') return <CameraScreen userId={authUser.id} onBack={() => setShowCamera(false)} />;
     if (currentScreen === 'todos') return <TodoScreen onBack={() => setShowTodos(false)} />;
+    if (currentScreen === 'settings') return <SettingsScreen onBack={() => setShowSettings(false)} />;
     if (currentScreen === 'history') return <HistoryScreen history={history} loading={historyLoading} error={historyError} onRefresh={loadHistory} />;
     if (currentScreen === 'plans') return <PlansScreen />;
-    if (currentScreen === 'profile') return <ProfileScreen user={authUser} onLogout={signOut} onOpenAccelerometer={() => setShowAccelerometer(true)} onOpenCamera={() => setShowCamera(true)} onOpenTodos={() => setShowTodos(true)} onTestPushNotification={sendPushTest} pushNotificationLoading={pushNotificationLoading} />;
-    return <HomeScreen userName={authUser.fullName} history={history} historyLoading={historyLoading} historyError={historyError} latestNotification={latestNotification} onRefresh={loadHistory} onRequest={() => setShowRequest(true)} onFacilities={() => { setShowFacilities(true); loadFacilities(''); }} onHistory={() => setActiveTab('history')} />;
+    if (currentScreen === 'profile') return <ProfileScreen user={authUser} onLogout={signOut} onOpenAccelerometer={() => setShowAccelerometer(true)} onOpenCamera={() => setShowCamera(true)} onOpenTodos={() => setShowTodos(true)} onOpenSettings={() => setShowSettings(true)} onTestPushNotification={sendPushTest} pushNotificationLoading={pushNotificationLoading} />;
+    return <HomeScreen history={history} historyLoading={historyLoading} historyError={historyError} latestNotification={latestNotification} onRefresh={loadHistory} onRequest={() => setShowRequest(true)} onFacilities={() => { setShowFacilities(true); loadFacilities(''); }} onHistory={() => setActiveTab('history')} />;
   };
 
   return (
     <SafeAreaProvider>
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
+        <AppContext.Provider value={appContextValue}>
         <View style={styles.app}>
           {!authReady ? (
             <View style={styles.authLoading}><ActivityIndicator color={COLORS.teal} size="large" /><Text style={styles.authLoadingText}>Memeriksa sesi akun…</Text></View>
@@ -1335,7 +1494,7 @@ export default function App() {
           ) : (
             <>
               {renderScreen()}
-              {!showRequest && !showFacilities && !showAccelerometer && !showCamera && !showTodos ? (
+              {!showRequest && !showFacilities && !showAccelerometer && !showCamera && !showTodos && !showSettings ? (
                 <View style={styles.tabBar}>
                   {TABS.map((tab) => {
                     const selected = activeTab === tab.id;
@@ -1351,6 +1510,7 @@ export default function App() {
             </>
           )}
         </View>
+        </AppContext.Provider>
       </SafeAreaView>
     </SafeAreaProvider>
   );
@@ -1598,6 +1758,9 @@ const styles = StyleSheet.create({
   avatar: { width: 66, height: 66, borderRadius: 23, backgroundColor: '#FDECEE', alignItems: 'center', justifyContent: 'center', marginBottom: 11 },
   avatarText: { color: COLORS.red, fontSize: 27, fontWeight: '900' },
   profileName: { color: COLORS.ink, fontSize: 17, fontWeight: '800' },
+  profileNameInput: { minWidth: 180, maxWidth: '100%', color: COLORS.ink, fontSize: 17, fontWeight: '800', textAlign: 'center', paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: COLORS.line },
+  profileSaveButton: { backgroundColor: '#EAF7F5', borderRadius: 10, paddingHorizontal: 13, paddingVertical: 8, marginTop: 9 },
+  profileSaveButtonText: { color: COLORS.teal, fontSize: 10, fontWeight: '900' },
   profileEmail: { color: COLORS.muted, fontSize: 10, marginTop: 4 },
   editProfile: { color: COLORS.teal, fontSize: 10, fontWeight: '800', marginTop: 12 },
   menuCard: { backgroundColor: COLORS.white, borderRadius: 18, paddingHorizontal: 14, marginBottom: 15 },
@@ -1608,6 +1771,12 @@ const styles = StyleSheet.create({
   logoutButton: { alignItems: 'center', padding: 14 },
   logoutText: { color: COLORS.red, fontSize: 11, fontWeight: '800' },
   versionText: { color: '#A4AFBD', textAlign: 'center', fontSize: 9, marginBottom: 10 },
+  settingsCard: { backgroundColor: COLORS.white, borderRadius: 16, borderWidth: 1, borderColor: COLORS.line, padding: 16, marginBottom: 12 },
+  settingsLabel: { color: COLORS.ink, fontSize: 12, fontWeight: '800' },
+  settingsValue: { color: COLORS.teal, fontSize: 14, fontWeight: '800', marginTop: 7 },
+  settingsHint: { color: COLORS.muted, fontSize: 10, lineHeight: 15, marginTop: 5 },
+  settingsToggleRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  settingsToggleCopy: { flex: 1 },
   tabBar: { flexDirection: 'row', backgroundColor: COLORS.white, minHeight: 66, paddingTop: 8, paddingBottom: Platform.OS === 'ios' ? 8 : 5, borderTopWidth: 1, borderTopColor: '#EDF0F5' },
   tabItem: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2 },
   tabIcon: { color: '#A2ADBC', fontSize: 22, fontWeight: '700', lineHeight: 25 },
