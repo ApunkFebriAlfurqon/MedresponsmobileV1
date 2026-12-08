@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
   ActivityIndicator,
@@ -74,7 +74,8 @@ const TABS = [
 ];
 
 const GEOFENCE_RADIUS_METERS = 250;
-const AppContext = createContext(null);
+const DisplayNameContext = createContext(null);
+const RefreshPreferencesContext = createContext(null);
 const APP_PREFERENCES_KEY = 'medrespons-app-preferences';
 
 async function readStoredValue(key) {
@@ -202,10 +203,10 @@ function AuthScreen({ mode, onModeChange, onSubmit, loading, error, showRegister
           <Text style={styles.authTitle}>{isRegister ? 'Buat akun baru' : 'Selamat datang kembali'}</Text>
           <Text style={styles.authDescription}>{isRegister ? 'Daftar untuk mengakses layanan MedRespons.' : 'Masuk menggunakan akun MedRespons Anda.'}</Text>
 
-          {isRegister ? <AuthField label="Nama lengkap" placeholder="Nama Anda" value={fullName} onChangeText={setFullName} autoCapitalize="words" autoComplete="name" textContentType="name" maxLength={120} accessibilityLabel="Nama lengkap" /> : null}
-          <AuthField label="Email" placeholder="nama@email.com" value={email} onChangeText={setEmail} autoCapitalize="none" autoComplete="email" textContentType="emailAddress" keyboardType="email-address" maxLength={254} accessibilityLabel="Email" />
-          <AuthField label="Password" placeholder="Minimal 8 karakter" value={password} onChangeText={setPassword} autoComplete={isRegister ? 'new-password' : 'current-password'} textContentType={isRegister ? 'newPassword' : 'password'} maxLength={128} secureTextEntry={!passwordVisible} accessibilityLabel="Password" />
-          {isRegister ? <AuthField label="Ulangi password" placeholder="Masukkan ulang password" value={confirmPassword} onChangeText={setConfirmPassword} autoComplete="new-password" textContentType="newPassword" maxLength={128} secureTextEntry={!passwordVisible} accessibilityLabel="Ulangi password" /> : null}
+          {isRegister ? <MemoizedAuthField label="Nama lengkap" placeholder="Nama Anda" value={fullName} onChangeText={setFullName} autoCapitalize="words" autoComplete="name" textContentType="name" maxLength={120} accessibilityLabel="Nama lengkap" /> : null}
+          <MemoizedAuthField label="Email" placeholder="nama@email.com" value={email} onChangeText={setEmail} autoCapitalize="none" autoComplete="email" textContentType="emailAddress" keyboardType="email-address" maxLength={254} accessibilityLabel="Email" />
+          <MemoizedAuthField label="Password" placeholder="Minimal 8 karakter" value={password} onChangeText={setPassword} autoComplete={isRegister ? 'new-password' : 'current-password'} textContentType={isRegister ? 'newPassword' : 'password'} maxLength={128} secureTextEntry={!passwordVisible} accessibilityLabel="Password" />
+          {isRegister ? <MemoizedAuthField label="Ulangi password" placeholder="Masukkan ulang password" value={confirmPassword} onChangeText={setConfirmPassword} autoComplete="new-password" textContentType="newPassword" maxLength={128} secureTextEntry={!passwordVisible} accessibilityLabel="Ulangi password" /> : null}
           <Pressable accessibilityRole="button" accessibilityLabel={passwordVisible ? 'Sembunyikan password' : 'Tampilkan password'} onPress={() => setPasswordVisible((visible) => !visible)} style={styles.passwordToggle}>
             <Text style={styles.passwordToggleText}>{passwordVisible ? 'Sembunyikan password' : 'Tampilkan password'}</Text>
           </Pressable>
@@ -230,6 +231,8 @@ function AuthScreen({ mode, onModeChange, onSubmit, loading, error, showRegister
   );
 }
 
+const MemoizedAuthScreen = memo(AuthScreen);
+
 function AuthField({ label, accessibilityLabel, ...inputProps }) {
   return (
     <View style={styles.authFieldGroup}>
@@ -246,8 +249,10 @@ function AuthField({ label, accessibilityLabel, ...inputProps }) {
   );
 }
 
+const MemoizedAuthField = memo(AuthField);
+
 function HomeScreen({ onRequest, onHistory, onFacilities, onRefresh, history, historyLoading, historyError, latestNotification }) {
-  const { displayName } = useContext(AppContext);
+  const { displayName } = useContext(DisplayNameContext);
   return (
     <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
       <View style={styles.homeHeader}>
@@ -290,7 +295,7 @@ function HomeScreen({ onRequest, onHistory, onFacilities, onRefresh, history, hi
 
       <SectionTitle title="Aktivitas terakhir" action="Lihat semua" onAction={onHistory} />
       <DataFeedback loading={historyLoading} error={historyError} onRetry={onRefresh} />
-      {!historyLoading && !historyError && history.length ? history.slice(0, 2).map((item) => <HistoryCard key={item.id} item={item} />) : null}
+      {!historyLoading && !historyError && history.length ? history.slice(0, 2).map((item) => <MemoizedHistoryCard key={item.id} item={item} />) : null}
       {!historyLoading && !historyError && !history.length ? (
         <View style={styles.emptyCard}><Text style={styles.emptyIcon}>♡</Text><Text style={styles.emptyText}>Belum ada riwayat permintaan.</Text></View>
       ) : null}
@@ -303,6 +308,8 @@ function HomeScreen({ onRequest, onHistory, onFacilities, onRefresh, history, hi
     </ScrollView>
   );
 }
+
+const MemoizedHomeScreen = memo(HomeScreen);
 
 function HistoryCard({ item }) {
   return (
@@ -317,6 +324,8 @@ function HistoryCard({ item }) {
     </View>
   );
 }
+
+const MemoizedHistoryCard = memo(HistoryCard);
 
 function RequestScreen({ onBack, onSubmit, isSubmitting, submitError }) {
   const [patient, setPatient] = useState('');
@@ -338,6 +347,12 @@ function RequestScreen({ onBack, onSubmit, isSubmitting, submitError }) {
   const mapRef = useRef(null);
   const geofenceSubscription = useRef(null);
   const insideGeofenceRef = useRef(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const recenterMap = () => {
     const position = liveLocation || gpsLocation;
@@ -411,14 +426,17 @@ function RequestScreen({ onBack, onSubmit, isSubmitting, submitError }) {
         permission = await Location.requestForegroundPermissionsAsync();
       }
       if (permission.status !== 'granted') {
+        if (!mountedRef.current) return;
         setLocationSettingsRequired(permission.canAskAgain === false);
         throw new Error('Izin lokasi diperlukan untuk mengambil koordinat GPS.');
       }
 
       const servicesEnabled = await Location.hasServicesEnabledAsync();
+      if (!mountedRef.current) return;
       if (!servicesEnabled) throw new Error('Aktifkan layanan lokasi atau GPS pada perangkat, lalu coba lagi.');
 
       const result = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+      if (!mountedRef.current) return;
       const coordinates = result.coords;
       setGpsLocation(coordinates);
       setLiveLocation(coordinates);
@@ -427,20 +445,22 @@ function RequestScreen({ onBack, onSubmit, isSubmitting, submitError }) {
       setGeocodeError('');
       try {
         const [place] = await Location.reverseGeocodeAsync({ latitude: coordinates.latitude, longitude: coordinates.longitude });
+        if (!mountedRef.current) return;
         const address = formatGeocodedAddress(place);
         if (!address) throw new Error('Alamat tidak ditemukan untuk koordinat ini.');
         setReadableAddress(address);
         setLocation(address);
       } catch (error) {
+        if (!mountedRef.current) return;
         setReadableAddress('');
         setGeocodeError(error.message || 'Alamat tidak dapat diperoleh dari koordinat.');
       } finally {
-        setGeocodeLoading(false);
+        if (mountedRef.current) setGeocodeLoading(false);
       }
     } catch (error) {
-      setLocationError(error.message || 'Lokasi perangkat tidak dapat diambil. Pastikan GPS aktif lalu coba lagi.');
+      if (mountedRef.current) setLocationError(error.message || 'Lokasi perangkat tidak dapat diambil. Pastikan GPS aktif lalu coba lagi.');
     } finally {
-      setLocationLoading(false);
+      if (mountedRef.current) setLocationLoading(false);
     }
   };
 
@@ -561,6 +581,8 @@ function RequestScreen({ onBack, onSubmit, isSubmitting, submitError }) {
   );
 }
 
+const MemoizedRequestScreen = memo(RequestScreen);
+
 function Field({ label, ...inputProps }) {
   return (
     <View style={styles.fieldGroup}>
@@ -577,11 +599,13 @@ function HistoryScreen({ history, loading, error, onRefresh }) {
       <Text style={styles.pageDescription}>Pantau permintaan ambulans dan riwayat layanan Anda.</Text>
       <View style={styles.historyFilter}><Text style={styles.filterSelected}>Semua</Text><Text style={styles.filterText}>Berlangsung</Text><Text style={styles.filterText}>Selesai</Text></View>
       <DataFeedback loading={loading} error={error} onRetry={onRefresh} />
-      {!loading && !error && history.length ? history.map((item) => <HistoryCard key={item.id} item={item} />) : null}
+      {!loading && !error && history.length ? history.map((item) => <MemoizedHistoryCard key={item.id} item={item} />) : null}
       {!loading && !error && !history.length ? <View style={styles.emptyLarge}><Text style={styles.emptyIcon}>◷</Text><Text style={styles.emptyTitle}>Belum ada aktivitas</Text><Text style={styles.emptyText}>Riwayat permintaan ambulans Anda akan muncul di sini.</Text></View> : null}
     </ScrollView>
   );
 }
+
+const MemoizedHistoryScreen = memo(HistoryScreen);
 
 function FacilityCard({ facility }) {
   return (
@@ -600,13 +624,25 @@ function FacilityCard({ facility }) {
   );
 }
 
+const MemoizedFacilityCard = memo(FacilityCard);
+
 function FacilitiesScreen({ onBack, facilities, loading, error, onRetry, onSearch }) {
   const [search, setSearch] = useState('');
   const [activeSearch, setActiveSearch] = useState('');
+  const retrySearch = useCallback(() => onRetry(search.trim()), [onRetry, search]);
 
   useEffect(() => {
-    const refreshTimer = setInterval(() => onSearch(activeSearch), 5000);
-    return () => clearInterval(refreshTimer);
+    let active = true;
+    let refreshTimer;
+    const refreshFacilities = async () => {
+      await onSearch(activeSearch);
+      if (active) refreshTimer = setTimeout(refreshFacilities, 5000);
+    };
+    refreshTimer = setTimeout(refreshFacilities, 5000);
+    return () => {
+      active = false;
+      clearTimeout(refreshTimer);
+    };
   }, [activeSearch, onSearch]);
 
   const searchFacilities = () => {
@@ -635,13 +671,15 @@ function FacilitiesScreen({ onBack, facilities, loading, error, onRetry, onSearc
         />
         <Pressable accessibilityRole="button" onPress={searchFacilities} style={styles.facilitySearchButton}><Text style={styles.facilitySearchButtonText}>Cari</Text></Pressable>
       </View>
-      <DataFeedback loading={loading} error={error} onRetry={() => onRetry(search.trim())} />
-      {!loading && !error && facilities.length ? facilities.map((facility) => <FacilityCard key={facility.id} facility={facility} />) : null}
+      <DataFeedback loading={loading} error={error} onRetry={retrySearch} />
+      {!loading && !error && facilities.length ? facilities.map((facility) => <MemoizedFacilityCard key={facility.id} facility={facility} />) : null}
       {!loading && !error && !facilities.length ? <View style={styles.emptyLarge}><Text style={styles.emptyIcon}>🏥</Text><Text style={styles.emptyTitle}>Fasilitas tidak ditemukan</Text><Text style={styles.emptyText}>Coba kata kunci atau pencarian lain.</Text></View> : null}
       <View style={styles.facilityNotice}><Text style={styles.facilityNoticeTitle}>Informasi penting</Text><Text style={styles.facilityNoticeText}>Data bertanda DEMO adalah data simulasi, bukan rekomendasi atau direktori rumah sakit resmi. Untuk keadaan darurat, hubungi 119.</Text></View>
     </ScrollView>
   );
 }
+
+const MemoizedFacilitiesScreen = memo(FacilitiesScreen);
 
 const PLANS = [
   { name: 'Basic', price: 'Gratis', description: 'Untuk kebutuhan darurat sesekali', features: ['Permintaan ambulans 24 jam', 'Informasi status permintaan', 'Dukungan hotline'], featured: false },
@@ -670,6 +708,8 @@ function PlansScreen() {
   );
 }
 
+const MemoizedPlansScreen = memo(PlansScreen);
+
 function AccelerometerScreen({ onBack, appIsActive }) {
   const [measurement, setMeasurement] = useState(null);
   const [samples, setSamples] = useState([]);
@@ -680,6 +720,7 @@ function AccelerometerScreen({ onBack, appIsActive }) {
   const subscriptionRef = useRef(null);
   const mountedRef = useRef(true);
   const movingRef = useRef(false);
+  const lastUiUpdateRef = useRef(0);
   const motionThreshold = 2.5;
 
   useEffect(() => {
@@ -688,6 +729,7 @@ function AccelerometerScreen({ onBack, appIsActive }) {
       mountedRef.current = false;
       subscriptionRef.current?.remove();
       subscriptionRef.current = null;
+      lastUiUpdateRef.current = 0;
       Vibration.cancel();
     };
   }, []);
@@ -732,23 +774,24 @@ function AccelerometerScreen({ onBack, appIsActive }) {
       setIsMoving(false);
       subscriptionRef.current = Accelerometer.addListener((data) => {
         if (!mountedRef.current) return;
-        setMeasurement(data);
         const values = { x: data.x * 9.81, y: data.y * 9.81, z: data.z * 9.81 };
         const totalAcceleration = Math.sqrt((data.x ** 2) + (data.y ** 2) + (data.z ** 2)) * 9.81;
         const movement = Math.abs(totalAcceleration - 9.81);
-        setMotionMagnitude(movement);
-        setSamples((previous) => [...previous, values].slice(-20));
-        console.log(`Accelerometer — X: ${values.x.toFixed(2)}, Y: ${values.y.toFixed(2)}, Z: ${values.z.toFixed(2)} m/s²`);
+
+        if (Date.now() - lastUiUpdateRef.current >= 500) {
+          lastUiUpdateRef.current = Date.now();
+          setMeasurement(data);
+          setMotionMagnitude(movement);
+          setSamples((previous) => [...previous, values].slice(-20));
+        }
 
         if (!movingRef.current && movement >= motionThreshold) {
           movingRef.current = true;
           setIsMoving(true);
           Vibration.vibrate(500);
-          console.log(`Gerakan terdeteksi — ${movement.toFixed(2)} m/s²`);
         } else if (movingRef.current && movement < motionThreshold * 0.65) {
           movingRef.current = false;
           setIsMoving(false);
-          console.log('Gerakan berhenti.');
         }
       });
       setIsRunning(true);
@@ -778,7 +821,7 @@ function AccelerometerScreen({ onBack, appIsActive }) {
       </View>
       <View style={styles.sensorStatusCard}>
         <Text style={styles.sensorStatus}>{sensorStatus}</Text>
-        <Text style={styles.sensorHint}>Nilai diperbarui langsung, dikonversi ke m/s², dan dicatat di console.</Text>
+        <Text style={styles.sensorHint}>Nilai diperbarui dua kali per detik dan dikonversi ke m/s².</Text>
         <View style={[styles.motionNotice, isMoving && styles.motionNoticeActive]}>
           <Text style={[styles.motionNoticeText, isMoving && styles.motionNoticeTextActive]}>
             {isMoving ? '〰  Goyang terdeteksi · getaran aktif' : isRunning ? '✓  Siap mendeteksi gerakan' : '○  Mulai sensor untuk mendeteksi gerakan'}
@@ -821,6 +864,8 @@ function AccelerometerScreen({ onBack, appIsActive }) {
   );
 }
 
+const MemoizedAccelerometerScreen = memo(AccelerometerScreen);
+
 function CameraScreen({ userId, onBack }) {
   const [permission, requestPermission] = useCameraPermissions();
   const [photos, setPhotos] = useState([]);
@@ -862,7 +907,7 @@ function CameraScreen({ userId, onBack }) {
       await saveCapturedPhoto(String(userId), picture.uri);
       await refreshPhotos();
     } catch (error) {
-      setCameraError(error.message || 'Foto gagal disimpan ke database lokal.');
+      if (mountedRef.current) setCameraError(error.message || 'Foto gagal disimpan ke database lokal.');
     } finally {
       if (mountedRef.current) setIsCapturing(false);
     }
@@ -873,7 +918,7 @@ function CameraScreen({ userId, onBack }) {
       await deleteCapturedPhoto(photo.id, String(userId));
       await refreshPhotos();
     } catch (error) {
-      setCameraError(error.message || 'Foto tidak dapat dihapus.');
+      if (mountedRef.current) setCameraError(error.message || 'Foto tidak dapat dihapus.');
     }
   };
 
@@ -937,6 +982,8 @@ function CameraScreen({ userId, onBack }) {
   );
 }
 
+const MemoizedCameraScreen = memo(CameraScreen);
+
 function TodoScreen({ onBack }) {
   const [todos, setTodos] = useState([]);
   const [title, setTitle] = useState('');
@@ -944,20 +991,27 @@ function TodoScreen({ onBack }) {
   const [saving, setSaving] = useState(false);
   const [busyTodoId, setBusyTodoId] = useState(null);
   const [error, setError] = useState('');
+  const mountedRef = useRef(true);
 
   const refreshTodos = useCallback(async () => {
+    if (!mountedRef.current) return;
     setLoading(true);
     setError('');
     try {
-      setTodos(await getTodos());
+      const loadedTodos = await getTodos();
+      if (mountedRef.current) setTodos(loadedTodos);
     } catch (loadError) {
-      setError(loadError.message || 'Todo List gagal dimuat.');
+      if (mountedRef.current) setError(loadError.message || 'Todo List gagal dimuat.');
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   }, []);
 
-  useEffect(() => { refreshTodos(); }, [refreshTodos]);
+  useEffect(() => {
+    mountedRef.current = true;
+    refreshTodos();
+    return () => { mountedRef.current = false; };
+  }, [refreshTodos]);
 
   const addTodo = async () => {
     const cleanTitle = title.trim();
@@ -969,12 +1023,13 @@ function TodoScreen({ onBack }) {
     setError('');
     try {
       const todo = await createTodo(cleanTitle);
+      if (!mountedRef.current) return;
       setTodos((items) => [todo, ...items]);
       setTitle('');
     } catch (addError) {
-      setError(addError.message || 'Tugas gagal ditambahkan.');
+      if (mountedRef.current) setError(addError.message || 'Tugas gagal ditambahkan.');
     } finally {
-      setSaving(false);
+      if (mountedRef.current) setSaving(false);
     }
   };
 
@@ -983,11 +1038,12 @@ function TodoScreen({ onBack }) {
     setError('');
     try {
       const updated = await updateTodoStatus(todo.id, !todo.completed);
+      if (!mountedRef.current) return;
       setTodos((items) => items.map((item) => item.id === todo.id ? { ...item, completed: updated.completed } : item));
     } catch (updateError) {
-      setError(updateError.message || 'Status tugas gagal diperbarui.');
+      if (mountedRef.current) setError(updateError.message || 'Status tugas gagal diperbarui.');
     } finally {
-      setBusyTodoId(null);
+      if (mountedRef.current) setBusyTodoId(null);
     }
   };
 
@@ -1033,10 +1089,17 @@ function TodoScreen({ onBack }) {
   );
 }
 
+const MemoizedTodoScreen = memo(TodoScreen);
+
 function ProfileScreen({ user, onLogout, onOpenAccelerometer, onOpenCamera, onOpenTodos, onOpenSettings, onTestPushNotification, pushNotificationLoading }) {
-  const { displayName, updateDisplayName } = useContext(AppContext);
+  const { displayName, updateDisplayName } = useContext(DisplayNameContext);
   const [nameDraft, setNameDraft] = useState(displayName);
   const [savingName, setSavingName] = useState(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   useEffect(() => setNameDraft(displayName), [displayName]);
 
   const saveName = async () => {
@@ -1048,11 +1111,13 @@ function ProfileScreen({ user, onLogout, onOpenAccelerometer, onOpenCamera, onOp
     setSavingName(true);
     try {
       await updateDisplayName(nextName);
+      if (!mountedRef.current) return;
       Alert.alert('Profil diperbarui', 'Nama yang sama kini digunakan di Beranda dan Pengaturan.');
     } catch {
+      if (!mountedRef.current) return;
       Alert.alert('Gagal menyimpan', 'Nama diperbarui untuk sesi ini, tetapi tidak dapat disimpan ke perangkat.');
     } finally {
-      setSavingName(false);
+      if (mountedRef.current) setSavingName(false);
     }
   };
 
@@ -1078,8 +1143,11 @@ function ProfileScreen({ user, onLogout, onOpenAccelerometer, onOpenCamera, onOp
   );
 }
 
+const MemoizedProfileScreen = memo(ProfileScreen);
+
 function SettingsScreen({ onBack }) {
-  const { displayName, autoRefreshEnabled, setAutoRefreshEnabled } = useContext(AppContext);
+  const { displayName } = useContext(DisplayNameContext);
+  const { autoRefreshEnabled, setAutoRefreshEnabled } = useContext(RefreshPreferencesContext);
   return (
     <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
       <View style={styles.pageHeader}>
@@ -1111,6 +1179,8 @@ function SettingsScreen({ onBack }) {
   );
 }
 
+const MemoizedSettingsScreen = memo(SettingsScreen);
+
 export default function App() {
   const [activeTab, setActiveTab] = useState('home');
   const [showRequest, setShowRequest] = useState(false);
@@ -1128,6 +1198,10 @@ export default function App() {
     AppState.currentState == null ? true : AppState.currentState === 'active'
   ));
   const appStateRef = useRef(AppState.currentState || 'active');
+  const appMountedRef = useRef(true);
+  const historyRequestInFlightRef = useRef(false);
+  const historyRequestIdRef = useRef(0);
+  const facilitiesRequestIdRef = useRef(0);
   const [authMode, setAuthMode] = useState('login');
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
@@ -1143,6 +1217,14 @@ export default function App() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [requestError, setRequestError] = useState('');
   const [pushNotificationLoading, setPushNotificationLoading] = useState(false);
+
+  useEffect(() => {
+    appMountedRef.current = true;
+    return () => {
+      appMountedRef.current = false;
+    };
+  }, []);
+
   const currentScreen = useMemo(() => {
     if (showRequest) return 'request';
     if (showFacilities) return 'facilities';
@@ -1161,12 +1243,14 @@ export default function App() {
     }
   }, [authUser?.id]);
 
-  const appContextValue = useMemo(() => ({
+  const displayNameContextValue = useMemo(() => ({
     displayName: displayName || authUser?.fullName || '',
     updateDisplayName,
+  }), [authUser?.fullName, displayName, updateDisplayName]);
+  const refreshPreferencesContextValue = useMemo(() => ({
     autoRefreshEnabled,
     setAutoRefreshEnabled,
-  }), [authUser?.fullName, autoRefreshEnabled, displayName, updateDisplayName]);
+  }), [autoRefreshEnabled]);
 
   useEffect(() => {
     let mounted = true;
@@ -1250,6 +1334,7 @@ export default function App() {
     if (Platform.OS === 'web') return undefined;
     let active = true;
     const saveNotification = (notification) => {
+      if (!active) return;
       const content = notification?.request?.content;
       if (!content) return;
       setLatestNotification({
@@ -1280,16 +1365,22 @@ export default function App() {
   }, []);
 
   const loadHistory = useCallback(async () => {
+    if (historyRequestInFlightRef.current) return;
+    historyRequestInFlightRef.current = true;
+    const requestId = ++historyRequestIdRef.current;
     setHistoryLoading(true);
     setHistoryError('');
     try {
       const requests = await getEmergencyRequests();
-      setHistory(requests);
+      if (appMountedRef.current && requestId === historyRequestIdRef.current) setHistory(requests);
     } catch (error) {
-      setHistory([]);
-      setHistoryError(error.message || 'Gagal memuat data dari server.');
+      if (appMountedRef.current && requestId === historyRequestIdRef.current) {
+        setHistory([]);
+        setHistoryError(error.message || 'Gagal memuat data dari server.');
+      }
     } finally {
-      setHistoryLoading(false);
+      historyRequestInFlightRef.current = false;
+      if (appMountedRef.current && requestId === historyRequestIdRef.current) setHistoryLoading(false);
     }
   }, []);
 
@@ -1305,15 +1396,19 @@ export default function App() {
   }, [authReady, authUser, autoRefreshEnabled, loadHistory]);
 
   const loadFacilities = useCallback(async (search = '') => {
+    const requestId = ++facilitiesRequestIdRef.current;
     setFacilitiesLoading(true);
     setFacilitiesError('');
     try {
-      setFacilities(await getHealthcareFacilities(search));
+      const results = await getHealthcareFacilities(search);
+      if (appMountedRef.current && requestId === facilitiesRequestIdRef.current) setFacilities(results);
     } catch (error) {
-      setFacilities([]);
-      setFacilitiesError(error.message || 'Gagal memuat fasilitas medis dari API.');
+      if (appMountedRef.current && requestId === facilitiesRequestIdRef.current) {
+        setFacilities([]);
+        setFacilitiesError(error.message || 'Gagal memuat fasilitas medis dari API.');
+      }
     } finally {
-      setFacilitiesLoading(false);
+      if (appMountedRef.current && requestId === facilitiesRequestIdRef.current) setFacilitiesLoading(false);
     }
   }, []);
 
@@ -1349,6 +1444,10 @@ export default function App() {
   }, [authReady, authUser, loadHistory]);
 
   useEffect(() => {
+    if (currentScreen !== 'facilities') facilitiesRequestIdRef.current += 1;
+  }, [currentScreen]);
+
+  useEffect(() => {
     if (!authReady || !authUser || !Device.isDevice || Platform.OS === 'web') return undefined;
     let active = true;
 
@@ -1379,11 +1478,20 @@ export default function App() {
 
   useEffect(() => {
     if (!authReady || !authUser || !appIsActive || !autoRefreshEnabled || !['home', 'history'].includes(currentScreen)) return undefined;
-    const refreshTimer = setInterval(loadHistory, 5000);
-    return () => clearInterval(refreshTimer);
+    let active = true;
+    let refreshTimer;
+    const refreshHistory = async () => {
+      await loadHistory();
+      if (active) refreshTimer = setTimeout(refreshHistory, 5000);
+    };
+    refreshTimer = setTimeout(refreshHistory, 5000);
+    return () => {
+      active = false;
+      clearTimeout(refreshTimer);
+    };
   }, [appIsActive, authReady, authUser, autoRefreshEnabled, currentScreen, loadHistory]);
 
-  const submitAuth = async (credentials) => {
+  const submitAuth = useCallback(async (credentials) => {
     setAuthLoading(true);
     setAuthError('');
     setAuthRegisterPrompt(false);
@@ -1404,9 +1512,11 @@ export default function App() {
     } finally {
       setAuthLoading(false);
     }
-  };
+  }, [authMode]);
 
-  const signOut = async () => {
+  const signOut = useCallback(async () => {
+    historyRequestIdRef.current += 1;
+    setHistoryLoading(false);
     try {
       await logoutAccount();
     } catch {
@@ -1429,9 +1539,9 @@ export default function App() {
       setAuthMode('login');
       setActiveTab('home');
     }
-  };
+  }, [authUser?.id]);
 
-  const sendRequest = async (data) => {
+  const sendRequest = useCallback(async (data) => {
     setIsSubmitting(true);
     setRequestError('');
     try {
@@ -1446,9 +1556,9 @@ export default function App() {
     } finally {
       setIsSubmitting(false);
     }
-  };
+  }, []);
 
-  const sendPushTest = async () => {
+  const sendPushTest = useCallback(async () => {
     setPushNotificationLoading(true);
     try {
       const result = await sendTestPushNotification(
@@ -1466,31 +1576,54 @@ export default function App() {
     } finally {
       setPushNotificationLoading(false);
     }
-  };
+  }, []);
+
+  const closeRequest = useCallback(() => setShowRequest(false), []);
+  const closeFacilities = useCallback(() => setShowFacilities(false), []);
+  const closeAccelerometer = useCallback(() => setShowAccelerometer(false), []);
+  const closeCamera = useCallback(() => setShowCamera(false), []);
+  const closeTodos = useCallback(() => setShowTodos(false), []);
+  const closeSettings = useCallback(() => setShowSettings(false), []);
+  const openAccelerometer = useCallback(() => setShowAccelerometer(true), []);
+  const openCamera = useCallback(() => setShowCamera(true), []);
+  const openTodos = useCallback(() => setShowTodos(true), []);
+  const openSettings = useCallback(() => setShowSettings(true), []);
+  const openRequest = useCallback(() => setShowRequest(true), []);
+  const openFacilities = useCallback(() => {
+    setShowFacilities(true);
+    loadFacilities('');
+  }, [loadFacilities]);
+  const openHistory = useCallback(() => setActiveTab('history'), []);
+  const handleAuthModeChange = useCallback((mode) => {
+    setAuthError('');
+    setAuthRegisterPrompt(false);
+    setAuthMode(mode);
+  }, []);
 
   const renderScreen = () => {
-    if (currentScreen === 'request') return <RequestScreen onBack={() => setShowRequest(false)} onSubmit={sendRequest} isSubmitting={isSubmitting} submitError={requestError} />;
-    if (currentScreen === 'facilities') return <FacilitiesScreen onBack={() => setShowFacilities(false)} facilities={facilities} loading={facilitiesLoading} error={facilitiesError} onRetry={loadFacilities} onSearch={loadFacilities} />;
-    if (currentScreen === 'accelerometer') return <AccelerometerScreen onBack={() => setShowAccelerometer(false)} appIsActive={appIsActive} />;
-    if (currentScreen === 'camera') return <CameraScreen userId={authUser.id} onBack={() => setShowCamera(false)} />;
-    if (currentScreen === 'todos') return <TodoScreen onBack={() => setShowTodos(false)} />;
-    if (currentScreen === 'settings') return <SettingsScreen onBack={() => setShowSettings(false)} />;
-    if (currentScreen === 'history') return <HistoryScreen history={history} loading={historyLoading} error={historyError} onRefresh={loadHistory} />;
-    if (currentScreen === 'plans') return <PlansScreen />;
-    if (currentScreen === 'profile') return <ProfileScreen user={authUser} onLogout={signOut} onOpenAccelerometer={() => setShowAccelerometer(true)} onOpenCamera={() => setShowCamera(true)} onOpenTodos={() => setShowTodos(true)} onOpenSettings={() => setShowSettings(true)} onTestPushNotification={sendPushTest} pushNotificationLoading={pushNotificationLoading} />;
-    return <HomeScreen history={history} historyLoading={historyLoading} historyError={historyError} latestNotification={latestNotification} onRefresh={loadHistory} onRequest={() => setShowRequest(true)} onFacilities={() => { setShowFacilities(true); loadFacilities(''); }} onHistory={() => setActiveTab('history')} />;
+    if (currentScreen === 'request') return <MemoizedRequestScreen onBack={closeRequest} onSubmit={sendRequest} isSubmitting={isSubmitting} submitError={requestError} />;
+    if (currentScreen === 'facilities') return <MemoizedFacilitiesScreen onBack={closeFacilities} facilities={facilities} loading={facilitiesLoading} error={facilitiesError} onRetry={loadFacilities} onSearch={loadFacilities} />;
+    if (currentScreen === 'accelerometer') return <MemoizedAccelerometerScreen onBack={closeAccelerometer} appIsActive={appIsActive} />;
+    if (currentScreen === 'camera') return <MemoizedCameraScreen userId={authUser.id} onBack={closeCamera} />;
+    if (currentScreen === 'todos') return <MemoizedTodoScreen onBack={closeTodos} />;
+    if (currentScreen === 'settings') return <MemoizedSettingsScreen onBack={closeSettings} />;
+    if (currentScreen === 'history') return <MemoizedHistoryScreen history={history} loading={historyLoading} error={historyError} onRefresh={loadHistory} />;
+    if (currentScreen === 'plans') return <MemoizedPlansScreen />;
+    if (currentScreen === 'profile') return <MemoizedProfileScreen user={authUser} onLogout={signOut} onOpenAccelerometer={openAccelerometer} onOpenCamera={openCamera} onOpenTodos={openTodos} onOpenSettings={openSettings} onTestPushNotification={sendPushTest} pushNotificationLoading={pushNotificationLoading} />;
+    return <MemoizedHomeScreen history={history} historyLoading={historyLoading} historyError={historyError} latestNotification={latestNotification} onRefresh={loadHistory} onRequest={openRequest} onFacilities={openFacilities} onHistory={openHistory} />;
   };
 
   return (
     <SafeAreaProvider>
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
-        <AppContext.Provider value={appContextValue}>
+        <DisplayNameContext.Provider value={displayNameContextValue}>
+        <RefreshPreferencesContext.Provider value={refreshPreferencesContextValue}>
         <View style={styles.app}>
           {!authReady ? (
             <View style={styles.authLoading}><ActivityIndicator color={COLORS.teal} size="large" /><Text style={styles.authLoadingText}>Memeriksa sesi akun…</Text></View>
           ) : !authUser ? (
-            <AuthScreen mode={authMode} onModeChange={(mode) => { setAuthError(''); setAuthRegisterPrompt(false); setAuthMode(mode); }} onSubmit={submitAuth} loading={authLoading} error={authError} showRegisterPrompt={authRegisterPrompt} />
+            <MemoizedAuthScreen mode={authMode} onModeChange={handleAuthModeChange} onSubmit={submitAuth} loading={authLoading} error={authError} showRegisterPrompt={authRegisterPrompt} />
           ) : (
             <>
               {renderScreen()}
@@ -1510,7 +1643,8 @@ export default function App() {
             </>
           )}
         </View>
-        </AppContext.Provider>
+        </RefreshPreferencesContext.Provider>
+        </DisplayNameContext.Provider>
       </SafeAreaView>
     </SafeAreaProvider>
   );
