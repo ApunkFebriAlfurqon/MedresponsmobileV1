@@ -1,6 +1,8 @@
 node_modules/
 .expo/
 dist/
+dist-android/
+dist-ios/
 .env
 backend/data/*.json
 !backend/data/.gitignore
